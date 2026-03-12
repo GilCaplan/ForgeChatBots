@@ -62,7 +62,7 @@ class GeneratorEngine:
 
     def _copy_data_files(self, output_root: Path) -> dict:
         """Copy local data files into <project>/data/ and return updated config dict."""
-        config_dict = self.config.model_dump()
+        config_dict = self.config.model_dump(mode="json")
         data_dir = output_root / "data"
         updated_sources = []
         any_copied = False

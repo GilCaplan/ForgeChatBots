@@ -31,7 +31,9 @@ def build_jinja_env() -> jinja2.Environment:
 
 
 def build_context(config: ChatbotConfig) -> dict[str, Any]:
-    ctx = config.model_dump()
+    # mode="json" serializes all StrEnum fields (llm_provider, source_type, auth_mode, …)
+    # to their plain string values so templates never see "DataSourceType.PDF" etc.
+    ctx = config.model_dump(mode="json")
     # Computed properties are not in model_dump(); add them explicitly
     ctx["api_key_env_var"] = config.api_key_env_var
     ctx["has_web_ui"] = config.has_web_ui
@@ -46,9 +48,6 @@ def build_context(config: ChatbotConfig) -> dict[str, Any]:
     ctx["has_file_sources"] = config.has_file_sources
     ctx["is_single_shot"] = config.is_single_shot
     ctx["requires_auth"] = config.requires_auth
-    # Enum values as plain strings for template comparisons
-    ctx["llm_provider"] = config.llm_provider.value
-    ctx["output_ui"] = config.output_ui
     return ctx
 
 
