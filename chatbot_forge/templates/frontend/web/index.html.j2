@@ -490,6 +490,7 @@
   </div>
   <div class="sp-tabs">
     <div class="sp-tab active" id="tab-appearance" onclick="switchTab('appearance')">Appearance</div>
+    <div class="sp-tab" id="tab-behavior" onclick="switchTab('behavior')">Behavior</div>
 [% if enable_rag %]
     <div class="sp-tab" id="tab-datasources" onclick="switchTab('datasources')">Data Sources</div>
 [% endif %]
@@ -514,6 +515,32 @@
         <button class="sp-btn sp-btn-secondary" onclick="resetAppearance()">Reset to defaults</button>
       </div>
       <div id="sp-appearance-status"></div>
+    </div>
+
+    <!-- Behavior tab -->
+    <div class="sp-section" id="section-behavior">
+      <div>
+        <div class="sp-label">System prompt</div>
+        <textarea id="sp-system-prompt" class="sp-textarea" style="min-height:140px" placeholder="You are a helpful assistant…"></textarea>
+      </div>
+      <div>
+        <div class="sp-label">Response style</div>
+        <select id="sp-response-style" class="sp-select">
+          <option value="friendly">Friendly</option>
+          <option value="professional">Professional</option>
+          <option value="technical">Technical</option>
+          <option value="concise">Concise</option>
+        </select>
+      </div>
+      <div>
+        <div class="sp-label">Response language</div>
+        <input id="sp-response-language" class="sp-input" type="text" placeholder="English" />
+      </div>
+      <div class="sp-row">
+        <button class="sp-btn sp-btn-primary" onclick="saveBehavior()">Save</button>
+        <button class="sp-btn sp-btn-secondary" onclick="resetBehavior()">Reset to defaults</button>
+      </div>
+      <div id="sp-behavior-status"></div>
     </div>
 
 [% if enable_rag %]
@@ -971,6 +998,7 @@
     document.getElementById("settings-overlay").classList.add("open");
     document.getElementById("settings-panel").classList.add("open");
     loadAppearance();
+    loadBehavior();
 [% if enable_rag %]
     loadSources();
 [% endif %]
@@ -1022,6 +1050,51 @@
     try {
       await fetch("/api/settings/reset", {method: "POST"});
       await loadAppearance();
+      statusEl.className = "sp-status ok";
+      statusEl.textContent = "✓ Reset to defaults";
+    } catch(e) {
+      statusEl.className = "sp-status err";
+      statusEl.textContent = "Error: " + e.message;
+    }
+  }
+
+  // Behavior tab
+  async function loadBehavior() {
+    try {
+      const r = await fetch("/api/settings");
+      const s = await r.json();
+      document.getElementById("sp-system-prompt").value = s.system_prompt || "";
+      document.getElementById("sp-response-language").value = s.response_language || "English";
+      const styleEl = document.getElementById("sp-response-style");
+      styleEl.value = s.response_style || "friendly";
+    } catch(e) {}
+  }
+  async function saveBehavior() {
+    const statusEl = document.getElementById("sp-behavior-status");
+    const patch = {
+      system_prompt:     document.getElementById("sp-system-prompt").value,
+      response_style:    document.getElementById("sp-response-style").value,
+      response_language: document.getElementById("sp-response-language").value.trim(),
+    };
+    try {
+      const r = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(patch),
+      });
+      if (!r.ok) throw new Error(await r.text());
+      statusEl.className = "sp-status ok";
+      statusEl.textContent = "✓ Saved — takes effect on the next message";
+    } catch(e) {
+      statusEl.className = "sp-status err";
+      statusEl.textContent = "Error: " + e.message;
+    }
+  }
+  async function resetBehavior() {
+    const statusEl = document.getElementById("sp-behavior-status");
+    try {
+      await fetch("/api/settings/reset", {method: "POST"});
+      await loadBehavior();
       statusEl.className = "sp-status ok";
       statusEl.textContent = "✓ Reset to defaults";
     } catch(e) {

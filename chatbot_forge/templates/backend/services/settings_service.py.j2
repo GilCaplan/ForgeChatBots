@@ -13,13 +13,16 @@ _SETTINGS_FILE = Path(__file__).parent.parent.parent / "settings.json"
 _lock = Lock()
 
 _DEFAULTS: dict = {
+    "display_name": """[[ chatbot_display_name ]]""",
     "welcome_message": """[[ welcome_message ]]""",
     "starter_prompts": [
 [% for sp in starter_prompts %]
         "[[ sp ]]"[% if not loop.last %],[% endif %]
 [% endfor %]
     ],
-    "display_name": """[[ chatbot_display_name ]]""",
+    "system_prompt": """[[ system_prompt ]]""",
+    "response_style": "[[ response_style ]]",
+    "response_language": "[[ response_language or 'English' ]]",
 }
 
 

@@ -9,9 +9,12 @@ router = APIRouter()
 
 
 class SettingsPatch(BaseModel):
+    display_name: Optional[str] = None
     welcome_message: Optional[str] = None
     starter_prompts: Optional[list[str]] = None
-    display_name: Optional[str] = None
+    system_prompt: Optional[str] = None
+    response_style: Optional[str] = None
+    response_language: Optional[str] = None
 
 
 @router.get("/settings")
