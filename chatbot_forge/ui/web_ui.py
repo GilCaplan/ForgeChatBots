@@ -37,6 +37,51 @@ AVATARS = ["🤖", "🧠", "💬", "🦾", "🎯", "🌟", "🔮", "🦊", "🐉
            "🧙", "🦸", "🏆", "🌈", "⚡", "🔬", "📚", "🎓", "💡", "🛡️"]
 
 
+def _generate_system_prompt(brief: str, bot_name: str) -> str | None:
+    """Call an available LLM to draft a system prompt from a brief description."""
+    import os
+
+    meta_prompt = (
+        f"You are a professional AI assistant designer. "
+        f"Write a concise, effective system prompt for a chatbot named '{bot_name or 'the chatbot'}'. "
+        f"The system prompt should clearly define the bot's role, tone, scope, and any important rules. "
+        f"Output ONLY the system prompt text — no explanations, no quotes, no markdown headers.\n\n"
+        f"Bot description: {brief}"
+    )
+
+    # Try Anthropic first
+    api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    if api_key:
+        try:
+            import anthropic
+            client = anthropic.Anthropic(api_key=api_key)
+            msg = client.messages.create(
+                model="claude-haiku-4-5-20251001",
+                max_tokens=512,
+                messages=[{"role": "user", "content": meta_prompt}],
+            )
+            return msg.content[0].text.strip()
+        except Exception:
+            pass
+
+    # Fall back to OpenAI
+    api_key = os.getenv("OPENAI_API_KEY", "")
+    if api_key:
+        try:
+            from openai import OpenAI
+            client = OpenAI(api_key=api_key)
+            resp = client.chat.completions.create(
+                model="gpt-4o-mini",
+                max_tokens=512,
+                messages=[{"role": "user", "content": meta_prompt}],
+            )
+            return (resp.choices[0].message.content or "").strip()
+        except Exception:
+            pass
+
+    return None
+
+
 def _streamlit_app() -> None:
     import streamlit as st
     from chatbot_forge.config.schema import (
@@ -118,12 +163,35 @@ def _streamlit_app() -> None:
             "Display name", value=cd.get("chatbot_display_name", ""),
             placeholder="My Chatbot",
         )
+        # ── System prompt — manual or AI-assisted ────────────────────────
+        # If a generated suggestion is waiting, use it as the default value
+        sp_default = st.session_state.pop("_generated_sp", None) or cd.get("system_prompt", "")
+
         system_prompt = st.text_area(
-            "System prompt", value=cd.get("system_prompt", ""),
+            "System prompt",
+            value=sp_default,
             height=200,
             placeholder="You are a helpful assistant that specialises in...",
-            help="Core instructions for the AI's personality and scope",
+            help="Write your own or use the AI assistant below to generate one",
         )
+
+        with st.expander("✨ Not sure what to write? Let AI draft it for you"):
+            brief = st.text_area(
+                "Briefly describe what your chatbot should do",
+                placeholder="e.g. A customer support bot for a SaaS product that helps users troubleshoot billing issues and account settings in a friendly, concise tone.",
+                height=80,
+                key="sp_brief",
+            )
+            if st.button("✨ Generate system prompt", disabled=not brief.strip()):
+                with st.spinner("Generating..."):
+                    generated = _generate_system_prompt(brief.strip(), display_name.strip())
+                if generated:
+                    # Store and rerun so the text area above picks it up
+                    st.session_state["_generated_sp"] = generated
+                    st.rerun()
+                else:
+                    st.warning("No API key found — set ANTHROPIC_API_KEY or OPENAI_API_KEY and try again.")
+
         output_dir = st.text_input("Output directory", value=cd.get("output_dir", "./output"))
 
         if st.button("Next →", type="primary"):
