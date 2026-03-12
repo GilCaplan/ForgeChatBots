@@ -37,10 +37,28 @@ AVATARS = ["🤖", "🧠", "💬", "🦾", "🎯", "🌟", "🔮", "🦊", "🐉
            "🧙", "🦸", "🏆", "🌈", "⚡", "🔬", "📚", "🎓", "💡", "🛡️"]
 
 
-def _generate_system_prompt(brief: str, bot_name: str) -> str | None:
-    """Call an available LLM to draft a system prompt from a brief description."""
-    import os
+def _get_ollama_models() -> list[str]:
+    """Return list of locally available Ollama model names, or [] if Ollama isn't running."""
+    try:
+        import urllib.request, json
+        with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=2) as r:
+            data = json.loads(r.read())
+        return [m["name"] for m in data.get("models", [])]
+    except Exception:
+        return []
 
+
+def _generate_system_prompt(
+    brief: str,
+    bot_name: str,
+    provider: str,
+    api_key: str,
+    ollama_model: str = "",
+) -> tuple[str | None, str | None]:
+    """Call the chosen LLM to draft a system prompt.
+
+    Returns (result_text, error_message).
+    """
     meta_prompt = (
         f"You are a professional AI assistant designer. "
         f"Write a concise, effective system prompt for a chatbot named '{bot_name or 'the chatbot'}'. "
@@ -49,10 +67,8 @@ def _generate_system_prompt(brief: str, bot_name: str) -> str | None:
         f"Bot description: {brief}"
     )
 
-    # Try Anthropic first
-    api_key = os.getenv("ANTHROPIC_API_KEY", "")
-    if api_key:
-        try:
+    try:
+        if provider == "Anthropic":
             import anthropic
             client = anthropic.Anthropic(api_key=api_key)
             msg = client.messages.create(
@@ -60,14 +76,9 @@ def _generate_system_prompt(brief: str, bot_name: str) -> str | None:
                 max_tokens=512,
                 messages=[{"role": "user", "content": meta_prompt}],
             )
-            return msg.content[0].text.strip()
-        except Exception:
-            pass
+            return msg.content[0].text.strip(), None
 
-    # Fall back to OpenAI
-    api_key = os.getenv("OPENAI_API_KEY", "")
-    if api_key:
-        try:
+        elif provider == "OpenAI":
             from openai import OpenAI
             client = OpenAI(api_key=api_key)
             resp = client.chat.completions.create(
@@ -75,11 +86,27 @@ def _generate_system_prompt(brief: str, bot_name: str) -> str | None:
                 max_tokens=512,
                 messages=[{"role": "user", "content": meta_prompt}],
             )
-            return (resp.choices[0].message.content or "").strip()
-        except Exception:
-            pass
+            return (resp.choices[0].message.content or "").strip(), None
 
-    return None
+        elif provider == "Gemini":
+            import google.generativeai as genai
+            genai.configure(api_key=api_key)
+            model = genai.GenerativeModel("gemini-1.5-flash")
+            resp = model.generate_content(meta_prompt)
+            return resp.text.strip(), None
+
+        elif provider == "Ollama":
+            import ollama
+            resp = ollama.chat(
+                model=ollama_model,
+                messages=[{"role": "user", "content": meta_prompt}],
+            )
+            return resp["message"]["content"].strip(), None
+
+    except Exception as e:
+        return None, str(e)
+
+    return None, "Unknown provider"
 
 
 def _streamlit_app() -> None:
@@ -176,21 +203,56 @@ def _streamlit_app() -> None:
         )
 
         with st.expander("✨ Not sure what to write? Let AI draft it for you"):
+            import os as _os
             brief = st.text_area(
                 "Briefly describe what your chatbot should do",
                 placeholder="e.g. A customer support bot for a SaaS product that helps users troubleshoot billing issues and account settings in a friendly, concise tone.",
                 height=80,
                 key="sp_brief",
             )
-            if st.button("✨ Generate system prompt", disabled=not brief.strip()):
+
+            _PROVIDERS = ["Anthropic", "OpenAI", "Gemini", "Ollama"]
+            _ENV_KEYS = {"Anthropic": "ANTHROPIC_API_KEY", "OpenAI": "OPENAI_API_KEY", "Gemini": "GEMINI_API_KEY"}
+
+            sp_provider = st.selectbox("Provider", _PROVIDERS, key="sp_provider")
+
+            sp_api_key = ""
+            sp_ollama_model = ""
+
+            if sp_provider == "Ollama":
+                _ollama_models = _get_ollama_models()
+                if _ollama_models:
+                    sp_ollama_model = st.selectbox("Model", _ollama_models, key="sp_ollama_model")
+                else:
+                    st.warning("Ollama is not running or has no models. Start Ollama and try again.")
+            else:
+                _env_var = _ENV_KEYS[sp_provider]
+                _saved_key = st.session_state.get(f"_sp_apikey_{sp_provider}", _os.getenv(_env_var, ""))
+                sp_api_key = st.text_input(
+                    f"{sp_provider} API key",
+                    value=_saved_key,
+                    type="password",
+                    placeholder=f"Paste your {sp_provider} key or set {_env_var}",
+                    key=f"sp_keyinput_{sp_provider}",
+                )
+                if sp_api_key:
+                    st.session_state[f"_sp_apikey_{sp_provider}"] = sp_api_key
+
+            _can_generate = bool(brief.strip()) and (
+                (sp_provider == "Ollama" and sp_ollama_model) or
+                (sp_provider != "Ollama" and sp_api_key)
+            )
+            if st.button("✨ Generate system prompt", disabled=not _can_generate):
                 with st.spinner("Generating..."):
-                    generated = _generate_system_prompt(brief.strip(), display_name.strip())
+                    generated, err = _generate_system_prompt(
+                        brief.strip(), display_name.strip(),
+                        sp_provider, sp_api_key, sp_ollama_model,
+                    )
                 if generated:
-                    # Store and rerun so the text area above picks it up
                     st.session_state["_generated_sp"] = generated
                     st.rerun()
                 else:
-                    st.warning("No API key found — set ANTHROPIC_API_KEY or OPENAI_API_KEY and try again.")
+                    st.error(f"Generation failed: {err}")
 
         output_dir = st.text_input("Output directory", value=cd.get("output_dir", "./output"))
 
