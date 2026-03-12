@@ -59,6 +59,8 @@ def _streamlit_app() -> None:
         st.session_state.config_data = {}
     if "generated_path" not in st.session_state:
         st.session_state.generated_path = None
+    if "_uploader_key" not in st.session_state:
+        st.session_state["_uploader_key"] = 0
 
     # ── Sidebar progress ─────────────────────────────────────────────────────
     steps = [
@@ -69,7 +71,13 @@ def _streamlit_app() -> None:
         st.markdown("### Progress")
         for i, s in enumerate(steps, 1):
             icon = "✅" if i < st.session_state.step else ("▶️" if i == st.session_state.step else "⬜")
-            st.markdown(f"{icon} {i}. {s}")
+            if i < st.session_state.step:
+                # Completed steps are clickable — navigate back to edit
+                if st.button(f"{icon} {i}. {s}", key=f"nav_{i}", use_container_width=True):
+                    st.session_state.step = i
+                    st.rerun()
+            else:
+                st.markdown(f"{icon} {i}. {s}")
         st.divider()
         if st.session_state.get("config_data"):
             st.download_button(
@@ -377,76 +385,98 @@ def _streamlit_app() -> None:
         st.header("Step 6 · Data Sources (RAG)")
         enable_rag = st.toggle("Enable RAG (Retrieval-Augmented Generation)", value=cd.get("enable_rag", False))
 
-        # File-based source types (support upload); others are URL/API only
-        FILE_TYPES = ("pdf", "csv", "text", "json", "markdown")
-        FILE_EXTENSIONS = {
-            "pdf": ["pdf"],
-            "csv": ["csv"],
-            "text": ["txt", "rst"],
-            "json": ["json"],
-            "markdown": ["md", "markdown"],
+        # Auto-detect source type from file extension
+        EXT_TO_TYPE = {
+            ".pdf": "pdf", ".csv": "csv",
+            ".txt": "text", ".rst": "text",
+            ".json": "json",
+            ".md": "markdown", ".markdown": "markdown",
         }
+        ALL_FILE_EXTENSIONS = ["pdf", "csv", "txt", "rst", "json", "md", "markdown"]
+        URL_TYPES = ("web_url", "api_endpoint")
 
         sources = cd.get("data_sources", [])
         if enable_rag:
             st.markdown("**Add data sources** — upload files or enter paths/URLs.")
-            with st.expander("➕ Add a data source", expanded=not sources):
-                src_type = st.selectbox("Type", [t.value for t in DataSourceType], key="new_src_type")
-                src_desc = st.text_input("Description (optional)", key="new_src_desc")
+            with st.expander("➕ Add data sources", expanded=not sources):
+                add_method = st.radio(
+                    "Add via",
+                    ["📁 Upload files", "🗂 Enter local path", "🌐 URL / API endpoint"],
+                    horizontal=True,
+                    key="add_method",
+                )
 
-                src_path = ""
-                src_filename = None
+                pending: list[dict] = []  # sources ready to be committed
 
-                if src_type in FILE_TYPES:
-                    add_method = st.radio(
-                        "Add via",
-                        ["📁 Upload file", "🗂 Enter local path"],
-                        horizontal=True,
-                        key="add_method",
+                if add_method == "📁 Upload files":
+                    uploaded_files = st.file_uploader(
+                        "Choose one or more files (any supported type)",
+                        type=ALL_FILE_EXTENSIONS,
+                        accept_multiple_files=True,
+                        key=f"src_uploader_{st.session_state['_uploader_key']}",
                     )
-                    if add_method == "📁 Upload file":
-                        uploaded = st.file_uploader(
-                            "Choose file",
-                            type=FILE_EXTENSIONS.get(src_type),
-                            key="src_uploader",
-                        )
-                        if uploaded:
-                            # Save to a persistent temp file (survives until project is generated)
-                            suffix = Path(uploaded.name).suffix
+                    if uploaded_files:
+                        for uf in uploaded_files:
+                            ext = Path(uf.name).suffix.lower()
+                            detected = EXT_TO_TYPE.get(ext, "text")
+                            suffix = Path(uf.name).suffix
                             tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
-                            tmp.write(uploaded.getbuffer())
+                            tmp.write(uf.getbuffer())
                             tmp.close()
-                            src_path = tmp.name
-                            src_filename = uploaded.name
-                            st.success(f"Ready to add: **{uploaded.name}** ({len(uploaded.getbuffer()):,} bytes)")
-                    else:
-                        src_path = st.text_input(
-                            "Local file path",
-                            placeholder="/Users/you/documents/data.pdf",
-                            key="src_path_input",
-                        ).strip()
-                        if src_path:
-                            src_filename = Path(src_path).name
-                else:
-                    # URL or API — path entry only
+                            pending.append({
+                                "source_type": detected,
+                                "path_or_url": tmp.name,
+                                "description": None,
+                                "source_filename": uf.name,
+                            })
+                            st.caption(f"📄 **{uf.name}** → `{detected}` ({len(uf.getbuffer()):,} bytes)")
+
+                elif add_method == "🗂 Enter local path":
+                    src_type = st.selectbox(
+                        "File type", [t.value for t in DataSourceType if t.value not in URL_TYPES],
+                        key="new_src_type_path",
+                    )
+                    src_path = st.text_input(
+                        "Local file path",
+                        placeholder="/Users/you/documents/data.pdf",
+                        key="src_path_input",
+                    ).strip()
+                    src_desc = st.text_input("Description (optional)", key="new_src_desc_path")
+                    if src_path:
+                        pending.append({
+                            "source_type": src_type,
+                            "path_or_url": src_path,
+                            "description": src_desc or None,
+                            "source_filename": Path(src_path).name,
+                        })
+
+                else:  # URL / API
+                    src_type = st.selectbox(
+                        "Type", [t.value for t in DataSourceType if t.value in URL_TYPES],
+                        key="new_src_type_url",
+                    )
                     src_path = st.text_input(
                         "URL or endpoint",
                         placeholder="https://example.com/page  or  https://api.example.com/data",
                         key="src_url_input",
                     ).strip()
-
-                if st.button("Add source"):
-                    if not src_path:
-                        st.warning("Please provide a file or URL before adding.")
-                    else:
-                        sources.append({
+                    src_desc = st.text_input("Description (optional)", key="new_src_desc_url")
+                    if src_path:
+                        pending.append({
                             "source_type": src_type,
                             "path_or_url": src_path,
                             "description": src_desc or None,
-                            "source_filename": src_filename,
+                            "source_filename": None,
                         })
-                        cd["data_sources"] = sources
-                        st.rerun()
+
+                btn_label = f"Add {len(pending)} source{'s' if len(pending) != 1 else ''}" if pending else "Add source"
+                if st.button(btn_label, disabled=not pending):
+                    for entry in pending:
+                        sources.append(entry)
+                    cd["data_sources"] = sources
+                    # Bump uploader key to clear the file widget after adding
+                    st.session_state["_uploader_key"] += 1
+                    st.rerun()
 
             if sources:
                 st.markdown("**Current sources:**")
@@ -609,16 +639,25 @@ def _streamlit_app() -> None:
                 st.info(f"**Auth mode:** {config.auth_mode} — users must identify themselves to chat.")
 
             if config.auto_launch:
-                st.warning("Auto-launch is enabled — starting server...")
-                try:
-                    launch_chatbot(Path(out), config)
-                except Exception as e:
-                    st.error(f"Launch failed: {e}")
+                # Launch once per session — guard against re-runs re-launching
+                if not st.session_state.get("_server_launched"):
+                    st.warning("Auto-launch is enabled — starting server...")
+                    try:
+                        port = launch_chatbot(Path(out), config)
+                        st.session_state["_server_launched"] = True
+                        st.session_state["_server_port"] = port
+                    except Exception as e:
+                        st.error(f"Launch failed: {e}")
+                if st.session_state.get("_server_launched"):
+                    port = st.session_state.get("_server_port", config.port)
+                    st.success(f"Server running at [http://localhost:{port}](http://localhost:{port})")
 
         if st.button("🔄 Build another chatbot"):
             st.session_state.step = 1
             st.session_state.config_data = {}
             st.session_state.generated_path = None
+            st.session_state.pop("_server_launched", None)
+            st.session_state.pop("_server_port", None)
             st.rerun()
 
 
