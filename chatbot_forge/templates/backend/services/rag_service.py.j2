@@ -39,8 +39,10 @@ class RagService:
             n_results=min(top_k, self._collection.count()),
             include=["documents", "metadatas"],
         )
-        docs = (results.get("documents") or [[]])[0]
-        metas = (results.get("metadatas") or [[]])[0]
+        docs_outer = results.get("documents") or []
+        docs = docs_outer[0] if docs_outer else []
+        metas_outer = results.get("metadatas") or []
+        metas = metas_outer[0] if metas_outer else []
 
         if not docs:
             return "", []
