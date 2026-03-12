@@ -1,0 +1,14 @@
+"""JSON data loader — converts JSON content to text chunks."""
+import json
+
+
+def load_json(path: str) -> list[str]:
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        data = json.load(f)
+    if isinstance(data, list):
+        # Each item becomes its own text chunk
+        return [json.dumps(item, ensure_ascii=False, indent=2) if not isinstance(item, str) else item for item in data]
+    elif isinstance(data, dict):
+        return [json.dumps(data, ensure_ascii=False, indent=2)]
+    else:
+        return [str(data)]

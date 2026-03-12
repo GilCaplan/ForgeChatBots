@@ -1,0 +1,191 @@
+"""[[ chatbot_display_name ]] — LLM service ([[ llm_provider ]] / [[ model_name ]])."""
+from __future__ import annotations
+
+from typing import AsyncGenerator
+
+from app.core.config import Settings
+
+settings = Settings()
+
+[% if llm_provider == "openai" %]
+from openai import AsyncOpenAI
+_client = AsyncOpenAI(api_key=getattr(settings, "OPENAI_API_KEY", ""))
+[% elif llm_provider == "anthropic" %]
+import anthropic
+_client = anthropic.AsyncAnthropic(api_key=getattr(settings, "ANTHROPIC_API_KEY", ""))
+[% elif llm_provider == "gemini" %]
+import google.generativeai as genai
+genai.configure(api_key=getattr(settings, "GEMINI_API_KEY", ""))
+[% elif llm_provider == "ollama" %]
+import ollama as _ollama
+[% endif %]
+
+_MODEL = "[[ model_name ]]"
+_TEMP = [[ temperature ]]
+_MAX_TOKENS = [[ max_tokens ]]
+_HISTORY_WINDOW = [[ history_window ]]
+[% if enable_rag %]
+_RAG_CONSTRAINT = (
+    "\n\nIMPORTANT: You must answer ONLY using the context provided below. "
+    "Do NOT use your own training knowledge or any information not explicitly present in the context. "
+    "When referencing specific information, always cite the source using [Source N] notation "
+    "(e.g. 'According to [Source 1], ...' or 'As mentioned in [Source 2] and [Source 3], ...'). "
+    "If the context does not contain enough information to answer the question, respond: "
+    "'I don't have information about that in the provided data.'"
+)
+[% endif %]
+
+
+def _build_messages(
+    system_prompt: str,
+    history: list[dict],
+    message: str,
+    context: str,
+) -> tuple[list[dict], str]:
+    sys_content = system_prompt
+[% if enable_rag %]
+    sys_content += _RAG_CONSTRAINT
+[% endif %]
+    if context:
+        sys_content += f"\n\n--- Relevant Context ---\n{context}\n--- End Context ---"
+
+    messages: list[dict] = []
+[% if llm_provider != "anthropic" %]
+    messages.append({"role": "system", "content": sys_content})
+[% endif %]
+    for msg in history[-_HISTORY_WINDOW:]:
+        messages.append({"role": msg["role"], "content": msg["content"]})
+    messages.append({"role": "user", "content": message})
+    return messages, sys_content
+
+
+class LLMService:
+[% if streaming %]
+    async def stream(
+        self,
+        message: str,
+        history: list[dict],
+        system_prompt: str,
+        context: str = "",
+    ) -> AsyncGenerator[str, None]:
+        messages, sys_content = _build_messages(system_prompt, history, message, context)
+
+[% if llm_provider == "openai" %]
+        stream = await _client.chat.completions.create(
+            model=_MODEL,
+            messages=messages,
+            temperature=_TEMP,
+            max_tokens=_MAX_TOKENS,
+            stream=True,
+        )
+        async for chunk in stream:
+            delta = chunk.choices[0].delta.content
+            if delta:
+                yield delta
+
+[% elif llm_provider == "anthropic" %]
+        async with _client.messages.stream(
+            model=_MODEL,
+            system=sys_content,
+            messages=[m for m in messages if m["role"] != "system"],
+            temperature=_TEMP,
+            max_tokens=_MAX_TOKENS,
+        ) as stream:
+            async for text in stream.text_stream:
+                yield text
+
+[% elif llm_provider == "gemini" %]
+        import asyncio
+        model = genai.GenerativeModel(_MODEL, system_instruction=sys_content)
+        gemini_hist = [
+            {"role": m["role"] if m["role"] != "assistant" else "model", "parts": [m["content"]]}
+            for m in history[-_HISTORY_WINDOW:]
+        ]
+        chat = model.start_chat(history=gemini_hist)
+        response = await asyncio.to_thread(
+            lambda: chat.send_message(
+                message,
+                stream=True,
+                generation_config=genai.GenerationConfig(
+                    temperature=_TEMP,
+                    max_output_tokens=_MAX_TOKENS,
+                ),
+            )
+        )
+        for chunk in response:
+            if chunk.text:
+                yield chunk.text
+
+[% elif llm_provider == "ollama" %]
+        import asyncio
+        response = await asyncio.to_thread(
+            _ollama.chat,
+            model=_MODEL,
+            messages=messages,
+            stream=True,
+            options={"temperature": _TEMP, "num_predict": _MAX_TOKENS},
+        )
+        for chunk in response:
+            content = chunk.get("message", {}).get("content", "")
+            if content:
+                yield content
+[% endif %]
+[% endif %]
+
+    async def complete(
+        self,
+        message: str,
+        history: list[dict],
+        system_prompt: str,
+        context: str = "",
+    ) -> str:
+        messages, sys_content = _build_messages(system_prompt, history, message, context)
+
+[% if llm_provider == "openai" %]
+        response = await _client.chat.completions.create(
+            model=_MODEL,
+            messages=messages,
+            temperature=_TEMP,
+            max_tokens=_MAX_TOKENS,
+        )
+        return response.choices[0].message.content or ""
+
+[% elif llm_provider == "anthropic" %]
+        response = await _client.messages.create(
+            model=_MODEL,
+            system=sys_content,
+            messages=[m for m in messages if m["role"] != "system"],
+            temperature=_TEMP,
+            max_tokens=_MAX_TOKENS,
+        )
+        return response.content[0].text
+
+[% elif llm_provider == "gemini" %]
+        import asyncio
+        model = genai.GenerativeModel(_MODEL, system_instruction=sys_content)
+        gemini_hist = [
+            {"role": m["role"] if m["role"] != "assistant" else "model", "parts": [m["content"]]}
+            for m in history[-_HISTORY_WINDOW:]
+        ]
+        chat = model.start_chat(history=gemini_hist)
+        response = await asyncio.to_thread(
+            lambda: chat.send_message(
+                message,
+                generation_config=genai.GenerationConfig(
+                    temperature=_TEMP,
+                    max_output_tokens=_MAX_TOKENS,
+                ),
+            )
+        )
+        return response.text
+
+[% elif llm_provider == "ollama" %]
+        import asyncio
+        response = await asyncio.to_thread(
+            _ollama.chat,
+            model=_MODEL,
+            messages=messages,
+            options={"temperature": _TEMP, "num_predict": _MAX_TOKENS},
+        )
+        return response["message"]["content"]
+[% endif %]

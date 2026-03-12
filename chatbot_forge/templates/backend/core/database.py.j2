@@ -1,0 +1,21 @@
+"""ChromaDB client singleton."""
+import chromadb
+from app.core.config import Settings
+
+_settings = Settings()
+_client: chromadb.ClientAPI | None = None
+
+
+def get_chroma_client() -> chromadb.ClientAPI:
+    global _client
+    if _client is None:
+        _client = chromadb.PersistentClient(path=_settings.chroma_persist_dir)
+    return _client
+
+
+def get_collection() -> chromadb.Collection:
+    client = get_chroma_client()
+    return client.get_or_create_collection(
+        name=_settings.chroma_collection,
+        metadata={"hnsw:space": "cosine"},
+    )

@@ -1,0 +1,60 @@
+"""[[ chatbot_display_name ]] — RAG retrieval service."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from sentence_transformers import SentenceTransformer
+from app.core.database import get_collection
+
+_EMBED_MODEL = "all-MiniLM-L6-v2"
+_TOP_K = 5
+
+
+class RagService:
+    def __init__(self) -> None:
+        self._encoder: SentenceTransformer | None = None
+        self._collection = None
+
+    def initialize(self) -> None:
+        self._encoder = SentenceTransformer(_EMBED_MODEL)
+        self._collection = get_collection()
+        print(f"RAG: loaded collection '[[ chroma_collection_name ]]' "
+              f"({self._collection.count()} chunks)")
+
+    def retrieve(self, query: str, top_k: int = _TOP_K) -> tuple[str, list[str]]:
+        """Return (context_for_llm, verified_sources_list).
+
+        context_for_llm has each chunk labelled [Source N] (from: <path>).
+        verified_sources_list maps Source N → the actual path/URL from metadata
+        so citations can never be hallucinated — they come from ChromaDB, not the model.
+        """
+        if self._encoder is None or self._collection is None:
+            return "", []
+        if self._collection.count() == 0:
+            return "", []
+
+        embedding = self._encoder.encode(query).tolist()
+        results = self._collection.query(
+            query_embeddings=[embedding],
+            n_results=min(top_k, self._collection.count()),
+            include=["documents", "metadatas"],
+        )
+        docs = (results.get("documents") or [[]])[0]
+        metas = (results.get("metadatas") or [[]])[0]
+
+        if not docs:
+            return "", []
+
+        context_parts: list[str] = []
+        sources: list[str] = []
+        for i, (doc, meta) in enumerate(zip(docs, metas)):
+            raw_src: str = meta.get("source", "unknown")
+            # Show just the filename for local data/ files, full URL otherwise
+            if raw_src.startswith(("http://", "https://")):
+                display_src = raw_src
+            else:
+                display_src = Path(raw_src).name
+            context_parts.append(f"[Source {i + 1}] (from: {display_src})\n{doc}")
+            sources.append(display_src)
+
+        return "\n\n".join(context_parts), sources

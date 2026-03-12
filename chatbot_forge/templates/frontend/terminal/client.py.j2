@@ -1,0 +1,241 @@
+"""[[ chatbot_display_name ]] — terminal client.
+
+Usage:
+    python client.py [--host localhost] [--port [[ port ]]]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import uuid
+
+import requests
+from rich.console import Console
+from rich.markdown import Markdown
+from rich.panel import Panel
+from rich.prompt import Prompt
+
+API_BASE = "http://{host}:{port}/api"
+ACCENT   = "[[ accent_color ]]"  # used for colour labels in rich markup
+
+[% if web_theme == "dark" %]
+STYLE_BOT  = "bold cyan"
+STYLE_USER = "bold green"
+STYLE_DIM  = "dim"
+[% else %]
+STYLE_BOT  = "bold blue"
+STYLE_USER = "bold green"
+STYLE_DIM  = "dim"
+[% endif %]
+
+console = Console()
+
+
+# ── Auth helpers ──────────────────────────────────────────────────────────────
+
+[% if auth_mode == "name_only" %]
+def get_user_id() -> str:
+    stored = None
+    try:
+        import pathlib
+        cache = pathlib.Path(".chatforge_user")
+        if cache.exists():
+            stored = cache.read_text().strip()
+    except Exception:
+        pass
+    if stored:
+        console.print(f"[{STYLE_DIM}]Welcome back, {stored}![/{STYLE_DIM}]")
+        return stored
+    name = Prompt.ask("[bold]Your name[/bold]").strip()
+    if not name:
+        name = "user"
+    try:
+        import pathlib
+        pathlib.Path(".chatforge_user").write_text(name)
+    except Exception:
+        pass
+    return name
+
+[% elif auth_mode == "name_password" %]
+def get_user_id(base: str) -> str:
+    import pathlib, getpass
+    cache = pathlib.Path(".chatforge_user")
+    if cache.exists():
+        uid = cache.read_text().strip()
+        console.print(f"[{STYLE_DIM}]Signed in as {uid}.[/{STYLE_DIM}]")
+        return uid
+    username = Prompt.ask("[bold]Username[/bold]").strip()
+    password = getpass.getpass("Password: ").strip()
+    resp = requests.post(
+        f"{base}/auth/login",
+        json={"username": username, "password": password},
+        timeout=10,
+    )
+    if resp.status_code != 200:
+        console.print("[red]Invalid credentials.[/red]")
+        sys.exit(1)
+    uid = resp.json()["user_id"]
+    cache.write_text(uid)
+    return uid
+
+[% endif %]
+
+# ── Streaming ─────────────────────────────────────────────────────────────────
+
+def stream_chat(
+    base: str,
+    message: str,
+    chat_id: str | None,
+    user_id: str | None,
+) -> tuple[str, str]:
+    body: dict = {"message": message}
+    if chat_id:
+        body["chat_id"] = chat_id
+    if user_id:
+        body["user_id"] = user_id
+
+    url = f"{base}/chat"
+    with requests.post(url, json=body, stream=True, timeout=120) as resp:
+        resp.raise_for_status()
+        full       = ""
+        new_chat_id = chat_id or str(uuid.uuid4())
+
+        console.print(f"[{STYLE_BOT}][[ chatbot_display_name ]]:[/{STYLE_BOT}] ", end="")
+        for line in resp.iter_lines():
+            if not line:
+                continue
+            raw = line.decode("utf-8", errors="ignore")
+            if not raw.startswith("data: "):
+                continue
+            payload = raw[6:].strip()
+            if not payload:
+                continue
+            try:
+                ev = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("error"):
+                console.print(f"\n[red]Error: {ev['error']}[/red]")
+                break
+            if ev.get("done"):
+                new_chat_id = ev.get("chat_id", new_chat_id)
+                break
+            if ev.get("text"):
+                sys.stdout.write(ev["text"])
+                sys.stdout.flush()
+                full += ev["text"]
+
+        console.print()
+        return full, new_chat_id
+
+
+def complete_chat(
+    base: str,
+    message: str,
+    chat_id: str | None,
+    user_id: str | None,
+) -> tuple[str, str]:
+    body: dict = {"message": message}
+    if chat_id:
+        body["chat_id"] = chat_id
+    if user_id:
+        body["user_id"] = user_id
+    resp = requests.post(f"{base}/chat", json=body, timeout=120)
+    resp.raise_for_status()
+    data = resp.json()
+    return data["response"], data.get("chat_id", chat_id or "")
+
+
+# ── Main ──────────────────────────────────────────────────────────────────────
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="[[ chatbot_display_name ]] terminal client")
+    parser.add_argument("--host", default="localhost")
+    parser.add_argument("--port", type=int, default=[[ port ]])
+    args = parser.parse_args()
+
+    base = API_BASE.format(host=args.host, port=args.port)
+
+    # Health check
+    try:
+        requests.get(f"http://{args.host}:{args.port}/health", timeout=5).raise_for_status()
+    except Exception:
+        console.print(f"[red]Cannot connect to [[ chatbot_display_name ]] at {base}[/red]")
+        console.print(f"[{STYLE_DIM}]Run: python run.py[/{STYLE_DIM}]")
+        sys.exit(1)
+
+    # Auth
+[% if auth_mode == "name_only" %]
+    user_id = get_user_id()
+[% elif auth_mode == "name_password" %]
+    user_id = get_user_id(base)
+[% else %]
+    user_id = None
+[% endif %]
+
+    subtitle = (
+[% if chat_mode == "single_shot" %]
+        "[dim]Single-shot mode — each question is independent[/dim]"
+[% else %]
+        "[dim]Conversation mode — type 'new' to start fresh, 'exit' to quit[/dim]"
+[% endif %]
+    )
+[% if auth_mode in ("name_only", "name_password") %]
+    subtitle += f"\n[dim]Logged in as: {user_id}[/dim]"
+[% endif %]
+
+    console.print(Panel.fit(
+        f"[bold cyan][[ chatbot_display_name ]][/bold cyan]\n{subtitle}",
+    ))
+[% if welcome_message %]
+    console.print(Panel("[[ welcome_message ]]", border_style="cyan"))
+[% endif %]
+[% if starter_prompts %]
+    console.print("[dim]Starter prompts:[/dim]")
+    for i, sp in enumerate(["[% for sp in starter_prompts %][[ sp ]][% if not loop.last %]", "[% endif %][% endfor %]"], 1):
+        console.print(f"  [{STYLE_DIM}]{i}. {sp}[/{STYLE_DIM}]")
+    console.print()
+[% endif %]
+
+    chat_id: str | None = None
+
+    try:
+        while True:
+            try:
+                user_input = Prompt.ask(f"\n[{STYLE_USER}]You[/{STYLE_USER}]").strip()
+            except (EOFError, KeyboardInterrupt):
+                console.print(f"\n[{STYLE_DIM}]Goodbye.[/{STYLE_DIM}]")
+                break
+
+            if not user_input:
+                continue
+            if user_input.lower() == "exit":
+                console.print(f"[{STYLE_DIM}]Goodbye.[/{STYLE_DIM}]")
+                break
+            if user_input.lower() == "new":
+                chat_id = None
+                console.print(f"[{STYLE_DIM}]New chat started.[/{STYLE_DIM}]")
+                continue
+
+            try:
+[% if streaming %]
+                _, chat_id_new = stream_chat(base, user_input, chat_id, user_id)
+[% else %]
+                response, chat_id_new = complete_chat(base, user_input, chat_id, user_id)
+                console.print(f"[{STYLE_BOT}][[ chatbot_display_name ]]:[/{STYLE_BOT}]")
+                console.print(Markdown(response))
+[% endif %]
+[% if chat_mode == "conversation" %]
+                chat_id = chat_id_new
+[% endif %]
+            except requests.HTTPError as exc:
+                console.print(f"[red]HTTP error: {exc}[/red]")
+            except requests.ConnectionError:
+                console.print("[red]Lost connection to server.[/red]")
+    except KeyboardInterrupt:
+        console.print(f"\n[{STYLE_DIM}]Goodbye.[/{STYLE_DIM}]")
+
+
+if __name__ == "__main__":
+    main()

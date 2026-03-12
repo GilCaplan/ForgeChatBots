@@ -1,0 +1,13 @@
+"""Generic JSON API loader."""
+import json
+import requests
+
+
+def load_api(url: str, headers: dict | None = None, payload: dict | None = None) -> list[str]:
+    if payload:
+        resp = requests.post(url, json=payload, headers=headers or {}, timeout=15)
+    else:
+        resp = requests.get(url, headers=headers or {}, timeout=15)
+    resp.raise_for_status()
+    data = resp.json()
+    return [json.dumps(data, ensure_ascii=False, indent=2)]

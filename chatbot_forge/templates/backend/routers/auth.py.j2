@@ -1,0 +1,52 @@
+"""[[ chatbot_display_name ]] — auth router (name_password mode)."""
+import hashlib
+from fastapi import APIRouter, Depends, HTTPException, Header
+from pydantic import BaseModel
+from typing import Optional
+
+router = APIRouter()
+
+# Static user list configured at generation time
+_USERS: dict[str, str] = {
+[% for user in auth_users %]
+    "[[ user.username ]]": "[[ user.password ]]",
+[% endfor %]
+}
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class LoginResponse(BaseModel):
+    success: bool
+    user_id: str
+    message: str
+
+
+@router.post("/auth/login", response_model=LoginResponse)
+async def login(payload: LoginRequest):
+    stored = _USERS.get(payload.username.strip().lower())
+    if stored is None or stored != payload.password:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+    return LoginResponse(
+        success=True,
+        user_id=payload.username.strip().lower(),
+        message="Login successful",
+    )
+
+
+@router.get("/auth/check")
+async def check_auth(x_user_id: Optional[str] = Header(None)):
+    """Client can ping this to verify their stored user_id is still valid."""
+    if not x_user_id or x_user_id.strip().lower() not in _USERS:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return {"authenticated": True, "user_id": x_user_id.strip().lower()}
+
+
+def require_auth(x_user_id: Optional[str] = Header(None)) -> str:
+    """Dependency — validates the X-User-Id header on protected routes."""
+    if not x_user_id or x_user_id.strip().lower() not in _USERS:
+        raise HTTPException(status_code=401, detail="Authentication required")
+    return x_user_id.strip().lower()

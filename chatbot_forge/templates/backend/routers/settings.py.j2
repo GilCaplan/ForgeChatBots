@@ -1,0 +1,30 @@
+"""[[ chatbot_display_name ]] — settings router (live edit endpoint)."""
+from fastapi import APIRouter
+from pydantic import BaseModel
+from typing import Optional
+
+from app.services.settings_service import get_settings, update_settings, reset_settings
+
+router = APIRouter()
+
+
+class SettingsPatch(BaseModel):
+    welcome_message: Optional[str] = None
+    starter_prompts: Optional[list[str]] = None
+    display_name: Optional[str] = None
+
+
+@router.get("/settings")
+async def read_settings():
+    return get_settings()
+
+
+@router.patch("/settings")
+async def patch_settings(payload: SettingsPatch):
+    patch = {k: v for k, v in payload.model_dump().items() if v is not None}
+    return update_settings(patch)
+
+
+@router.post("/settings/reset")
+async def reset():
+    return reset_settings()

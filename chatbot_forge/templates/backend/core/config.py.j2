@@ -1,0 +1,16 @@
+"""[[ chatbot_display_name ]] — settings loaded from .env."""
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+
+[% if api_key_env_var %]
+    [[ api_key_env_var ]]: str = ""
+[% endif %]
+[% if enable_rag %]
+    chroma_persist_dir: str = "[[ chroma_persist_dir ]]"
+    chroma_collection: str = "[[ chroma_collection_name ]]"
+[% endif %]
+    host: str = "[[ host ]]"
+    port: int = [[ port ]]

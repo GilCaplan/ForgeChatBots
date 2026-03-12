@@ -1,0 +1,10 @@
+"""CSV loader — converts each row to a text description."""
+import pandas as pd
+
+
+def load_csv(path: str) -> list[str]:
+    df = pd.read_csv(path)
+    return [
+        " | ".join(f"{col}: {val}" for col, val in row.items() if pd.notna(val))
+        for _, row in df.iterrows()
+    ]

@@ -1,0 +1,1113 @@
+[% set _lang_map = {
+  "English": "en", "Spanish": "es", "French": "fr", "German": "de",
+  "Italian": "it", "Portuguese": "pt", "Dutch": "nl", "Russian": "ru",
+  "Chinese (Simplified)": "zh-CN", "Japanese": "ja", "Korean": "ko",
+  "Arabic": "ar", "Hebrew": "he", "Hindi": "hi", "Turkish": "tr",
+  "Polish": "pl", "Swedish": "sv", "Danish": "da", "Norwegian": "no",
+} %]
+[% set _lang_code = _lang_map.get(response_language, "en") %]
+[% set _is_rtl = response_language in ["Hebrew", "Arabic"] %]
+<!DOCTYPE html>
+<html lang="[[ _lang_code ]]" dir="[[ 'rtl' if _is_rtl else 'ltr' ]]" data-theme="[[ web_theme ]]">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>[[ chatbot_display_name ]]</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    /* ── Theme variables ── */
+    :root {
+      --accent:       [[ accent_color ]];
+      --accent-dark:  color-mix(in srgb, [[ accent_color ]] 80%, black);
+      --accent-light: color-mix(in srgb, [[ accent_color ]] 20%, transparent);
+    }
+    [data-theme="dark"] {
+      --bg:        #0f172a;
+      --surface:   #1e293b;
+      --surface2:  #334155;
+      --border:    #475569;
+      --text:      #f1f5f9;
+      --text-dim:  #94a3b8;
+      --text-inv:  #0f172a;
+      --shadow:    rgba(0,0,0,.4);
+      --user-bg:   var(--accent);
+      --bot-bg:    #1e293b;
+    }
+    [data-theme="light"] {
+      --bg:        #f1f5f9;
+      --surface:   #ffffff;
+      --surface2:  #e2e8f0;
+      --border:    #cbd5e1;
+      --text:      #0f172a;
+      --text-dim:  #64748b;
+      --text-inv:  #ffffff;
+      --shadow:    rgba(0,0,0,.1);
+      --user-bg:   var(--accent);
+      --bot-bg:    #ffffff;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    /* ── Header ── */
+    header {
+      padding: 12px 18px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+      box-shadow: 0 1px 4px var(--shadow);
+    }
+    .avatar {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--text-inv);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 1rem; font-weight: 700;
+      flex-shrink: 0;
+    }
+    header h1 { font-size: 1.05rem; font-weight: 600; flex: 1; }
+    .status-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #22c55e;
+      box-shadow: 0 0 6px #22c55e;
+    }
+    .header-btn {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      border-radius: 8px;
+      padding: 5px 11px;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: all .15s;
+    }
+    .header-btn:hover { border-color: var(--accent); color: var(--text); }
+
+    /* ── Auth overlay ── */
+    #auth-overlay {
+      position: fixed; inset: 0;
+      background: var(--bg);
+      display: flex; align-items: center; justify-content: center;
+      z-index: 100;
+    }
+    .auth-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 36px;
+      width: 360px;
+      box-shadow: 0 8px 32px var(--shadow);
+      text-align: center;
+    }
+    .auth-card .big-avatar {
+      font-size: 3rem; margin-bottom: 12px; display: block;
+    }
+    .auth-card h2 { font-size: 1.3rem; margin-bottom: 6px; }
+    .auth-card p { color: var(--text-dim); font-size: 0.88rem; margin-bottom: 20px; }
+    .auth-input {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.93rem;
+      margin-bottom: 12px;
+      outline: none;
+      direction: auto;
+    }
+    .auth-input:focus { border-color: var(--accent); }
+    .auth-submit {
+      width: 100%;
+      background: var(--accent);
+      color: var(--text-inv);
+      border: none;
+      border-radius: 10px;
+      padding: 11px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background .15s;
+    }
+    .auth-submit:hover { background: var(--accent-dark); }
+    .auth-error { color: #ef4444; font-size: 0.83rem; margin-top: 8px; }
+
+    /* ── Chat window ── */
+    #chat-window {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      scroll-behavior: smooth;
+    }
+    #chat-window::-webkit-scrollbar { width: 5px; }
+    #chat-window::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+
+    /* ── Welcome card ── */
+    .welcome-card {
+      background: var(--accent-light);
+      border: 1px solid var(--accent);
+      border-radius: 14px;
+      padding: 16px 20px;
+      text-align: center;
+      color: var(--text);
+      font-size: 0.93rem;
+      line-height: 1.5;
+    }
+
+    /* ── Starter chips ── */
+    #starter-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: center;
+      padding: 0 8px;
+    }
+    .chip {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      border-radius: 20px;
+      padding: 7px 14px;
+      font-size: 0.83rem;
+      cursor: pointer;
+      transition: all .15s;
+      white-space: nowrap;
+    }
+    .chip:hover { border-color: var(--accent); color: var(--text); background: var(--accent-light); }
+
+    /* ── Messages ── */
+    .msg { display: flex; gap: 10px; max-width: 780px; width: 100%; }
+    .msg.user { flex-direction: row-reverse; align-self: flex-end; }
+    .msg.bot  { align-self: flex-start; }
+    .msg-avatar {
+      width: 30px; height: 30px;
+      border-radius: 50%;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 0.8rem; font-weight: 700;
+      flex-shrink: 0; align-self: flex-end;
+    }
+    .msg.user .msg-avatar { background: var(--user-bg); color: var(--text-inv); }
+    .msg.bot  .msg-avatar { background: var(--surface2); color: var(--text); }
+    .bubble-wrap { display: flex; flex-direction: column; gap: 3px; max-width: calc(100% - 44px); }
+    .msg.user .bubble-wrap { align-items: flex-end; }
+    .bubble {
+      padding: 10px 14px;
+      border-radius: 16px;
+      line-height: 1.6;
+      font-size: 0.91rem;
+      word-break: break-word;
+      /* RTL / LTR auto-detection per message */
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+    .msg.user .bubble {
+      background: var(--user-bg);
+      color: var(--text-inv);
+      border-bottom-right-radius: 4px;
+    }
+    .msg.bot .bubble {
+      background: var(--bot-bg);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+      box-shadow: 0 1px 3px var(--shadow);
+    }
+    .bubble.streaming::after {
+      content: "▌";
+      animation: blink .6s infinite;
+      color: var(--accent);
+    }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+    .bubble.error { border-color: #ef4444 !important; color: #ef4444; }
+
+    /* Markdown inside bot bubbles */
+    .bubble p { margin-bottom: 8px; }
+    .bubble p:last-child { margin-bottom: 0; }
+    .bubble ul, .bubble ol { padding-inline-start: 20px; margin-bottom: 8px; }
+    .bubble li { margin-bottom: 3px; }
+    .bubble code {
+      background: var(--surface2);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 0.87em;
+      font-family: monospace;
+    }
+    .bubble pre {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      margin: 8px 0;
+      direction: ltr;
+      text-align: left;
+    }
+    .bubble pre code { background: none; padding: 0; }
+    .bubble blockquote {
+      border-inline-start: 3px solid var(--accent);
+      padding-inline-start: 12px;
+      color: var(--text-dim);
+      margin: 8px 0;
+    }
+    .bubble h1,.bubble h2,.bubble h3 { margin: 10px 0 6px; font-size: 1em; font-weight: 700; }
+    .bubble strong { font-weight: 700; }
+    .bubble em { font-style: italic; }
+    .bubble a { color: var(--accent); text-decoration: underline; }
+
+    /* Copy button */
+    .bubble-actions { display: flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+    .msg:hover .bubble-actions { opacity: 1; }
+    .copy-btn {
+      font-size: 0.72rem;
+      color: var(--text-dim);
+      background: none;
+      border: none;
+      cursor: pointer;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+    .copy-btn:hover { background: var(--surface2); color: var(--text); }
+
+    /* Typing indicator */
+    .typing { display: flex; gap: 5px; padding: 10px 14px; align-items: center; }
+    .typing span {
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      animation: bounce .9s infinite;
+    }
+    .typing span:nth-child(2) { animation-delay: .15s; }
+    .typing span:nth-child(3) { animation-delay: .3s; }
+    @keyframes bounce { 0%,80%,100%{transform:translateY(0)} 40%{transform:translateY(-6px)} }
+
+    /* ── Input bar ── */
+    #input-bar {
+      padding: 12px 16px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+      flex-shrink: 0;
+    }
+    #msg-input {
+      flex: 1;
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 0.92rem;
+      resize: none;
+      outline: none;
+      min-height: 44px;
+      max-height: 160px;
+      font-family: inherit;
+      transition: border-color .15s;
+      unicode-bidi: plaintext;
+      text-align: start;
+    }
+    #msg-input:focus { border-color: var(--accent); }
+    #msg-input::placeholder { color: var(--text-dim); }
+    #send-btn {
+      background: var(--accent);
+      color: var(--text-inv);
+      border: none;
+      border-radius: 12px;
+      width: 44px; height: 44px;
+      font-size: 1.1rem;
+      cursor: pointer;
+      transition: background .15s, transform .1s;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    #send-btn:hover:not(:disabled) { background: var(--accent-dark); transform: scale(1.05); }
+    #send-btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+
+    /* ── Mode badge ── */
+    .mode-badge {
+      font-size: 0.7rem;
+      padding: 2px 8px;
+      border-radius: 20px;
+      background: var(--surface2);
+      color: var(--text-dim);
+      border: 1px solid var(--border);
+    }
+
+    /* ── Settings drawer ── */
+    #settings-overlay {
+      position: fixed; inset: 0;
+      background: rgba(0,0,0,.45);
+      z-index: 200;
+      display: none;
+    }
+    #settings-overlay.open { display: block; }
+    #settings-panel {
+      position: fixed;
+      top: 0; right: 0; bottom: 0;
+      width: min(420px, 100vw);
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      display: flex; flex-direction: column;
+      box-shadow: -4px 0 24px var(--shadow);
+      transform: translateX(100%);
+      transition: transform .25s ease;
+      z-index: 201;
+    }
+    #settings-panel.open { transform: translateX(0); }
+    .sp-header {
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 10px;
+    }
+    .sp-header h2 { flex: 1; font-size: 1rem; font-weight: 600; }
+    .sp-close {
+      background: none; border: none; color: var(--text-dim);
+      font-size: 1.3rem; cursor: pointer; line-height: 1;
+    }
+    .sp-close:hover { color: var(--text); }
+    .sp-tabs {
+      display: flex; border-bottom: 1px solid var(--border);
+    }
+    .sp-tab {
+      flex: 1; padding: 10px; text-align: center;
+      font-size: 0.85rem; cursor: pointer;
+      color: var(--text-dim); border-bottom: 2px solid transparent;
+      transition: all .15s;
+    }
+    .sp-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .sp-body { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+    .sp-section { display: none; flex-direction: column; gap: 14px; }
+    .sp-section.active { display: flex; }
+    .sp-label { font-size: 0.8rem; color: var(--text-dim); margin-bottom: 4px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+    .sp-input, .sp-textarea, .sp-select {
+      width: 100%;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 9px 12px;
+      font-size: 0.9rem;
+      font-family: inherit;
+      outline: none;
+      transition: border-color .15s;
+    }
+    .sp-input:focus, .sp-textarea:focus, .sp-select:focus { border-color: var(--accent); }
+    .sp-textarea { resize: vertical; min-height: 70px; }
+    .sp-btn {
+      padding: 9px 16px; border-radius: 8px; font-size: 0.88rem;
+      font-weight: 600; cursor: pointer; border: none; transition: all .15s;
+    }
+    .sp-btn-primary { background: var(--accent); color: var(--text-inv); }
+    .sp-btn-primary:hover { background: var(--accent-dark); }
+    .sp-btn-secondary { background: var(--surface2); color: var(--text); border: 1px solid var(--border); }
+    .sp-btn-secondary:hover { border-color: var(--accent); }
+    .sp-btn-danger { background: #ef4444; color: #fff; }
+    .sp-btn-danger:hover { background: #dc2626; }
+    .sp-row { display: flex; gap: 8px; align-items: center; }
+    .sp-row .sp-input { flex: 1; }
+    .sp-source-list { display: flex; flex-direction: column; gap: 8px; }
+    .sp-source-item {
+      background: var(--surface2); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 12px;
+      display: flex; align-items: center; gap: 8px; font-size: 0.85rem;
+    }
+    .sp-source-item span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sp-badge {
+      font-size: 0.7rem; padding: 2px 7px; border-radius: 10px;
+      background: var(--accent-light); color: var(--accent); border: 1px solid var(--accent);
+      flex-shrink: 0;
+    }
+    .sp-status { font-size: 0.82rem; padding: 7px 10px; border-radius: 6px; }
+    .sp-status.ok  { background: #dcfce7; color: #16a34a; }
+    .sp-status.err { background: #fee2e2; color: #dc2626; }
+    .sp-divider { height: 1px; background: var(--border); margin: 4px 0; }
+  </style>
+</head>
+<body>
+
+<!-- ── Auth overlay ─────────────────────────────────────────────── -->
+[% if auth_mode == "name_only" %]
+<div id="auth-overlay">
+  <div class="auth-card">
+    <span class="big-avatar">[[ chatbot_avatar ]]</span>
+    <h2>[[ chatbot_display_name ]]</h2>
+    <p>Enter your name to get started</p>
+    <input id="auth-name" class="auth-input" type="text" placeholder="Your name" maxlength="40" autofocus dir="auto" />
+    <button class="auth-submit" onclick="submitName()">Start chatting →</button>
+    <div id="auth-err" class="auth-error"></div>
+  </div>
+</div>
+[% elif auth_mode == "name_password" %]
+<div id="auth-overlay">
+  <div class="auth-card">
+    <span class="big-avatar">[[ chatbot_avatar ]]</span>
+    <h2>[[ chatbot_display_name ]]</h2>
+    <p>Sign in to continue</p>
+    <input id="auth-user" class="auth-input" type="text" placeholder="Username" maxlength="40" autocomplete="username" />
+    <input id="auth-pass" class="auth-input" type="password" placeholder="Password" autocomplete="current-password" />
+    <button class="auth-submit" onclick="submitLogin()">Sign in →</button>
+    <div id="auth-err" class="auth-error"></div>
+  </div>
+</div>
+[% endif %]
+
+<!-- ── Header ──────────────────────────────────────────────────── -->
+<header>
+  <div class="avatar">[[ chatbot_avatar ]]</div>
+  <h1>[[ chatbot_display_name ]]</h1>
+[% if chat_mode == "single_shot" %]
+  <span class="mode-badge">Single-shot</span>
+[% else %]
+  <span class="mode-badge">Conversation</span>
+[% endif %]
+  <div class="status-dot" id="status-dot" title="Online"></div>
+  <button class="header-btn" onclick="toggleTheme()">☀/🌙</button>
+  <button class="header-btn" id="new-chat-btn" onclick="newChat()">+ New chat</button>
+  <button class="header-btn" onclick="openSettings()" title="Settings">⚙️</button>
+</header>
+
+<!-- ── Settings drawer ─────────────────────────────────────────────── -->
+<div id="settings-overlay" onclick="closeSettings()"></div>
+<div id="settings-panel">
+  <div class="sp-header">
+    <h2>⚙️ Settings</h2>
+    <button class="sp-close" onclick="closeSettings()">✕</button>
+  </div>
+  <div class="sp-tabs">
+    <div class="sp-tab active" id="tab-appearance" onclick="switchTab('appearance')">Appearance</div>
+[% if enable_rag %]
+    <div class="sp-tab" id="tab-datasources" onclick="switchTab('datasources')">Data Sources</div>
+[% endif %]
+  </div>
+  <div class="sp-body">
+    <!-- Appearance tab -->
+    <div class="sp-section active" id="section-appearance">
+      <div>
+        <div class="sp-label">Display name</div>
+        <input id="sp-display-name" class="sp-input" type="text" />
+      </div>
+      <div>
+        <div class="sp-label">Welcome message</div>
+        <textarea id="sp-welcome" class="sp-textarea" placeholder="Leave blank to hide"></textarea>
+      </div>
+      <div>
+        <div class="sp-label">Starter prompts (one per line)</div>
+        <textarea id="sp-starters" class="sp-textarea" style="min-height:90px" placeholder="How does this work?&#10;Give me an example"></textarea>
+      </div>
+      <div class="sp-row">
+        <button class="sp-btn sp-btn-primary" onclick="saveAppearance()">Save</button>
+        <button class="sp-btn sp-btn-secondary" onclick="resetAppearance()">Reset to defaults</button>
+      </div>
+      <div id="sp-appearance-status"></div>
+    </div>
+
+[% if enable_rag %]
+    <!-- Data Sources tab -->
+    <div class="sp-section" id="section-datasources">
+      <div>
+        <div class="sp-label">Current sources</div>
+        <div id="sp-source-list" class="sp-source-list"><em style="color:var(--text-dim);font-size:.85rem">Loading…</em></div>
+      </div>
+      <div class="sp-divider"></div>
+      <div>
+        <div class="sp-label">Add source</div>
+        <select id="sp-src-type" class="sp-select" onchange="onSrcTypeChange()">
+          <option value="pdf">PDF</option>
+          <option value="csv">CSV</option>
+          <option value="text">Text / TXT</option>
+          <option value="markdown">Markdown / MD</option>
+          <option value="json">JSON</option>
+          <option value="url">URL</option>
+          <option value="api">API endpoint</option>
+        </select>
+      </div>
+      <div id="sp-file-row">
+        <div class="sp-label">Upload file</div>
+        <input id="sp-file" class="sp-input" type="file" style="padding:6px" />
+      </div>
+      <div id="sp-url-row" style="display:none">
+        <div class="sp-label">URL / path</div>
+        <input id="sp-url" class="sp-input" type="text" placeholder="https://example.com/page" />
+      </div>
+      <div>
+        <div class="sp-label">Description (optional)</div>
+        <input id="sp-src-desc" class="sp-input" type="text" />
+      </div>
+      <button class="sp-btn sp-btn-primary" onclick="addSource()">Add source</button>
+      <div id="sp-add-status"></div>
+      <div class="sp-divider"></div>
+      <div>
+        <div class="sp-label">Re-index all sources</div>
+        <p style="font-size:.82rem;color:var(--text-dim);margin-bottom:8px">Rebuilds the ChromaDB vector index from all saved data sources. Do this after adding or removing files.</p>
+        <button class="sp-btn sp-btn-secondary" onclick="reindex()">🔄 Re-index now</button>
+      </div>
+      <div id="sp-reindex-status"></div>
+    </div>
+[% endif %]
+  </div>
+</div>
+
+<!-- ── Chat window ─────────────────────────────────────────────── -->
+<div id="chat-window">
+[% if welcome_message %]
+  <div class="welcome-card">[[ welcome_message ]]</div>
+[% endif %]
+[% if starter_prompts %]
+  <div id="starter-chips">
+[% for sp in starter_prompts %]
+    <button class="chip" onclick="useStarter(this)">[[ sp ]]</button>
+[% endfor %]
+  </div>
+[% endif %]
+</div>
+
+<!-- ── Input bar ───────────────────────────────────────────────── -->
+<div id="input-bar">
+  <textarea id="msg-input" rows="1"
+    placeholder="[% if auth_mode == 'name_only' %]Message [[ chatbot_display_name ]]...[% else %]Type a message…[% endif %]"
+    onkeydown="handleKey(event)" oninput="autoResize(this)" dir="auto"></textarea>
+  <button id="send-btn" onclick="sendMessage()" title="Send (Enter)">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+  </button>
+</div>
+
+<script>
+  // ── Config injected at generation time ──────────────────────────────────
+  const CFG = {
+    name:      "[[ chatbot_display_name ]]",
+    avatar:    "[[ chatbot_avatar ]]",
+    singleShot:[[ "true" if is_single_shot else "false" ]],
+    authMode:  "[[ auth_mode ]]",
+    theme:     "[[ web_theme ]]",
+  };
+
+  // ── State ──────────────────────────────────────────────────────────────
+  let chatId   = null;
+  let userId   = null;
+  let busy     = false;
+  let currentBubble = null;
+
+  // Restore auth from localStorage
+  if (CFG.authMode === "name_only" || CFG.authMode === "name_password") {
+    userId = localStorage.getItem("chatforge_user_id");
+    if (userId) hideAuthOverlay();
+  } else {
+    hideAuthOverlay();
+  }
+
+  // ── Auth ───────────────────────────────────────────────────────────────
+  function hideAuthOverlay() {
+    const el = document.getElementById("auth-overlay");
+    if (el) el.style.display = "none";
+  }
+
+  function submitName() {
+    const n = (document.getElementById("auth-name").value || "").trim();
+    if (!n) { document.getElementById("auth-err").textContent = "Please enter a name"; return; }
+    userId = n.toLowerCase();
+    localStorage.setItem("chatforge_user_id", userId);
+    hideAuthOverlay();
+    document.getElementById("msg-input").focus();
+  }
+
+  async function submitLogin() {
+    const u = (document.getElementById("auth-user").value || "").trim();
+    const p = (document.getElementById("auth-pass").value || "").trim();
+    const errEl = document.getElementById("auth-err");
+    if (!u || !p) { errEl.textContent = "Please fill in both fields"; return; }
+    try {
+      const r = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({username: u, password: p}),
+      });
+      if (!r.ok) { errEl.textContent = "Invalid username or password"; return; }
+      const data = await r.json();
+      userId = data.user_id;
+      localStorage.setItem("chatforge_user_id", userId);
+      hideAuthOverlay();
+      document.getElementById("msg-input").focus();
+    } catch(e) {
+      errEl.textContent = "Server error. Try again.";
+    }
+  }
+
+  // Allow Enter in auth inputs
+  ["auth-name","auth-user","auth-pass"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        if (CFG.authMode === "name_only") submitName();
+        else submitLogin();
+      }
+    });
+  });
+
+  // ── Theme toggle ───────────────────────────────────────────────────────
+  function toggleTheme() {
+    const html = document.documentElement;
+    const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    html.setAttribute("data-theme", next);
+    localStorage.setItem("chatforge_theme", next);
+  }
+  const savedTheme = localStorage.getItem("chatforge_theme");
+  if (savedTheme) document.documentElement.setAttribute("data-theme", savedTheme);
+
+  // ── New chat ───────────────────────────────────────────────────────────
+  function newChat() {
+    chatId = null;
+    const win = document.getElementById("chat-window");
+    win.innerHTML = "";
+[% if welcome_message %]
+    win.innerHTML = '<div class="welcome-card">[[ welcome_message ]]</div>';
+[% endif %]
+[% if starter_prompts %]
+    const chips = document.createElement("div");
+    chips.id = "starter-chips";
+    chips.innerHTML = `[% for sp in starter_prompts %]<button class="chip" onclick="useStarter(this)">[[ sp ]]</button>[% endfor %]`;
+    win.appendChild(chips);
+[% endif %]
+  }
+
+  // ── Starter chips ──────────────────────────────────────────────────────
+  function useStarter(btn) {
+    const text = btn.textContent;
+    document.getElementById("msg-input").value = text;
+    const chips = document.getElementById("starter-chips");
+    if (chips) chips.style.display = "none";
+    sendMessage();
+  }
+
+  // ── Helpers ────────────────────────────────────────────────────────────
+  function autoResize(el) {
+    el.style.height = "auto";
+    el.style.height = Math.min(el.scrollHeight, 160) + "px";
+  }
+
+  function handleKey(e) {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    else { autoResize(e.target); }
+  }
+
+  function scrollDown() {
+    const win = document.getElementById("chat-window");
+    win.scrollTop = win.scrollHeight;
+  }
+
+  // ── Inline markdown renderer (no CDN dependency) ───────────────────────
+  function renderMarkdown(raw) {
+    if (!raw) return "";
+    // Escape HTML
+    let s = raw
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+    // Fenced code blocks (preserve, skip inner processing)
+    const codeBlocks = [];
+    s = s.replace(/```(?:[^\n`]*)?\n?([\s\S]*?)```/g, (_, code) => {
+      const idx = codeBlocks.length;
+      codeBlocks.push(`<pre><code>${code.trimEnd()}</code></pre>`);
+      return `\x00CODE${idx}\x00`;
+    });
+    // Inline code
+    s = s.replace(/`([^`\n]+)`/g, (_, c) => `<code>${c}</code>`);
+    // Bold + italic (must come before bold-only and italic-only)
+    s = s.replace(/\*\*\*(.+?)\*\*\*/gs, (_, t) => `<strong><em>${t}</em></strong>`);
+    // Bold: **text** or __text__
+    s = s.replace(/\*\*(.+?)\*\*/gs, (_, t) => `<strong>${t}</strong>`);
+    s = s.replace(/__(.+?)__/gs, (_, t) => `<strong>${t}</strong>`);
+    // Italic: *text* or _text_
+    s = s.replace(/\*([^*\n]+)\*/g, (_, t) => `<em>${t}</em>`);
+    s = s.replace(/_([^_\n]+)_/g, (_, t) => `<em>${t}</em>`);
+    // Headers
+    s = s.replace(/^### (.+)$/gm, (_, t) => `<h3>${t}</h3>`);
+    s = s.replace(/^## (.+)$/gm, (_, t) => `<h2>${t}</h2>`);
+    s = s.replace(/^# (.+)$/gm, (_, t) => `<h1>${t}</h1>`);
+    // Blockquote
+    s = s.replace(/^&gt; (.+)$/gm, (_, t) => `<blockquote>${t}</blockquote>`);
+    // Unordered lists — gather consecutive items into <ul>
+    s = s.replace(/((?:^[-*+] .+\n?)+)/gm, block => {
+      const items = block.trim().split("\n").map(l => `<li>${l.replace(/^[-*+] /, "")}</li>`).join("");
+      return `<ul>${items}</ul>`;
+    });
+    // Ordered lists
+    s = s.replace(/((?:^\d+\. .+\n?)+)/gm, block => {
+      const items = block.trim().split("\n").map(l => `<li>${l.replace(/^\d+\. /, "")}</li>`).join("");
+      return `<ol>${items}</ol>`;
+    });
+    // Horizontal rule
+    s = s.replace(/^[-*_]{3,}$/gm, "<hr>");
+    // Paragraphs (double newline)
+    const parts = s.split(/\n{2,}/);
+    s = parts.map(p => {
+      p = p.trim();
+      if (!p) return "";
+      if (/^<(h[1-6]|ul|ol|pre|blockquote|hr)/.test(p)) return p;
+      return `<p>${p.replace(/\n/g, "<br>")}</p>`;
+    }).join("\n");
+    // Restore code blocks
+    codeBlocks.forEach((block, idx) => {
+      s = s.replace(`\x00CODE${idx}\x00`, block);
+    });
+    return s;
+  }
+
+  function appendMessage(role, rawText, opts) {
+    opts = opts || {};
+    const win  = document.getElementById("chat-window");
+    const wrap = document.createElement("div");
+    wrap.className = "msg " + role;
+
+    const av = document.createElement("div");
+    av.className = "msg-avatar";
+    av.textContent = role === "user" ? (userId ? userId[0].toUpperCase() : "U") : CFG.avatar;
+
+    const bwrap = document.createElement("div");
+    bwrap.className = "bubble-wrap";
+
+    const bubble = document.createElement("div");
+    bubble.className = "bubble" + (opts.streaming ? " streaming" : "") + (opts.error ? " error" : "");
+    // dir="auto" makes each message self-detect its text direction (Hebrew → RTL, English → LTR)
+    bubble.setAttribute("dir", "auto");
+
+    if (role === "bot" && !opts.streaming) {
+      bubble.innerHTML = renderMarkdown(rawText);
+    } else {
+      bubble.textContent = rawText;
+    }
+
+    bwrap.appendChild(bubble);
+
+    if (role === "bot" && !opts.streaming) {
+      const actions = document.createElement("div");
+      actions.className = "bubble-actions";
+      const copyBtn = document.createElement("button");
+      copyBtn.className = "copy-btn";
+      copyBtn.textContent = "Copy";
+      copyBtn.onclick = () => {
+        navigator.clipboard.writeText(rawText).then(() => {
+          copyBtn.textContent = "Copied!";
+          setTimeout(() => copyBtn.textContent = "Copy", 1500);
+        });
+      };
+      actions.appendChild(copyBtn);
+      bwrap.appendChild(actions);
+    }
+
+    wrap.appendChild(av);
+    wrap.appendChild(bwrap);
+    win.appendChild(wrap);
+    scrollDown();
+    return bubble;
+  }
+
+  function addTypingIndicator() {
+    const win = document.getElementById("chat-window");
+    const wrap = document.createElement("div");
+    wrap.className = "msg bot";
+    wrap.id = "typing-indicator";
+    const av = document.createElement("div");
+    av.className = "msg-avatar";
+    av.textContent = CFG.avatar;
+    const bwrap = document.createElement("div");
+    bwrap.className = "bubble-wrap";
+    const typing = document.createElement("div");
+    typing.className = "bubble typing";
+    typing.innerHTML = "<span></span><span></span><span></span>";
+    bwrap.appendChild(typing);
+    wrap.appendChild(av);
+    wrap.appendChild(bwrap);
+    win.appendChild(wrap);
+    scrollDown();
+    return wrap;
+  }
+
+  function removeTypingIndicator() {
+    const el = document.getElementById("typing-indicator");
+    if (el) el.remove();
+  }
+
+  // ── Main send ──────────────────────────────────────────────────────────
+  async function sendMessage() {
+    if (busy) return;
+    const input = document.getElementById("msg-input");
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    input.style.height = "auto";
+
+    // Hide chips on first message
+    const chips = document.getElementById("starter-chips");
+    if (chips) chips.style.display = "none";
+
+    appendMessage("user", text);
+    busy = true;
+    document.getElementById("send-btn").disabled = true;
+    document.getElementById("status-dot").style.background = "#f59e0b";
+
+    const typingWrap = addTypingIndicator();
+
+    const body = {message: text};
+    if (chatId) body.chat_id = chatId;
+    if (userId) body.user_id = userId;
+
+    try {
+[% if streaming %]
+      const resp = await fetch("/api/chat", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+
+      if (!resp.ok) {
+        removeTypingIndicator();
+        appendMessage("bot", "Error: server returned " + resp.status, {error: true});
+        return;
+      }
+
+      removeTypingIndicator();
+      const botBubble = appendMessage("bot", "", {streaming: true});
+      let accum = "";
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, {stream: true});
+        const lines = buf.split("\n");
+        buf = lines.pop();
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const raw = line.slice(6).trim();
+          if (!raw) continue;
+          try {
+            const ev = JSON.parse(raw);
+            if (ev.error) {
+              botBubble.classList.remove("streaming");
+              botBubble.classList.add("error");
+              botBubble.textContent = "Error: " + ev.error;
+              break;
+            }
+            if (ev.done) {
+              if (ev.chat_id && !CFG.singleShot) chatId = ev.chat_id;
+              break;
+            }
+            if (ev.text) {
+              accum += ev.text;
+              // Show plain text while streaming
+              botBubble.textContent = accum;
+              scrollDown();
+            }
+          } catch {}
+        }
+      }
+
+      // Render markdown once streaming is complete
+      botBubble.classList.remove("streaming");
+      if (!botBubble.classList.contains("error")) {
+        botBubble.innerHTML = renderMarkdown(accum);
+        const bwrap = botBubble.parentElement;
+        const actions = document.createElement("div");
+        actions.className = "bubble-actions";
+        const cb = document.createElement("button");
+        cb.className = "copy-btn";
+        cb.textContent = "Copy";
+        cb.onclick = () => {
+          navigator.clipboard.writeText(accum).then(() => {
+            cb.textContent = "Copied!";
+            setTimeout(() => cb.textContent = "Copy", 1500);
+          });
+        };
+        actions.appendChild(cb);
+        bwrap.appendChild(actions);
+      }
+[% else %]
+      const resp = await fetch("/api/chat", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      });
+      removeTypingIndicator();
+      if (!resp.ok) {
+        appendMessage("bot", "Error: server returned " + resp.status, {error: true});
+        return;
+      }
+      const data = await resp.json();
+      if (!CFG.singleShot) chatId = data.chat_id;
+      appendMessage("bot", data.response);
+[% endif %]
+
+    } catch(err) {
+      removeTypingIndicator();
+      appendMessage("bot", "Connection error: " + err.message, {error: true});
+    } finally {
+      busy = false;
+      document.getElementById("send-btn").disabled = false;
+      document.getElementById("status-dot").style.background = "#22c55e";
+      document.getElementById("msg-input").focus();
+      scrollDown();
+    }
+  }
+
+  // ── Settings panel ─────────────────────────────────────────────────────
+  function openSettings() {
+    document.getElementById("settings-overlay").classList.add("open");
+    document.getElementById("settings-panel").classList.add("open");
+    loadAppearance();
+[% if enable_rag %]
+    loadSources();
+[% endif %]
+  }
+  function closeSettings() {
+    document.getElementById("settings-overlay").classList.remove("open");
+    document.getElementById("settings-panel").classList.remove("open");
+  }
+  function switchTab(tab) {
+    document.querySelectorAll(".sp-tab").forEach(t => t.classList.remove("active"));
+    document.querySelectorAll(".sp-section").forEach(s => s.classList.remove("active"));
+    document.getElementById("tab-" + tab).classList.add("active");
+    document.getElementById("section-" + tab).classList.add("active");
+  }
+
+  // Appearance tab
+  async function loadAppearance() {
+    try {
+      const r = await fetch("/api/settings");
+      const s = await r.json();
+      document.getElementById("sp-display-name").value = s.display_name || "";
+      document.getElementById("sp-welcome").value = s.welcome_message || "";
+      document.getElementById("sp-starters").value = (s.starter_prompts || []).join("\n");
+    } catch(e) {}
+  }
+  async function saveAppearance() {
+    const statusEl = document.getElementById("sp-appearance-status");
+    const patch = {
+      display_name:    document.getElementById("sp-display-name").value.trim(),
+      welcome_message: document.getElementById("sp-welcome").value.trim(),
+      starter_prompts: document.getElementById("sp-starters").value.split("\n").map(s => s.trim()).filter(Boolean),
+    };
+    try {
+      const r = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(patch),
+      });
+      if (!r.ok) throw new Error(await r.text());
+      statusEl.className = "sp-status ok";
+      statusEl.textContent = "✓ Saved — reload the page to see display name / welcome changes";
+    } catch(e) {
+      statusEl.className = "sp-status err";
+      statusEl.textContent = "Error: " + e.message;
+    }
+  }
+  async function resetAppearance() {
+    const statusEl = document.getElementById("sp-appearance-status");
+    try {
+      await fetch("/api/settings/reset", {method: "POST"});
+      await loadAppearance();
+      statusEl.className = "sp-status ok";
+      statusEl.textContent = "✓ Reset to defaults";
+    } catch(e) {
+      statusEl.className = "sp-status err";
+      statusEl.textContent = "Error: " + e.message;
+    }
+  }
+
+[% if enable_rag %]
+  // Data sources tab
+  async function loadSources() {
+    const listEl = document.getElementById("sp-source-list");
+    try {
+      const r = await fetch("/api/manage/sources");
+      const sources = await r.json();
+      if (!sources.length) {
+        listEl.innerHTML = `<em style="color:var(--text-dim);font-size:.85rem">No sources yet</em>`;
+        return;
+      }
+      listEl.innerHTML = sources.map((s, i) => `
+        <div class="sp-source-item">
+          <span class="sp-badge">${s.source_type}</span>
+          <span title="${s.path_or_url}">${s.path_or_url.replace("./data/", "")}</span>
+          <button class="sp-btn sp-btn-danger" style="padding:3px 8px;font-size:.75rem" onclick="removeSource(${i})">✕</button>
+        </div>`).join("");
+    } catch(e) {
+      listEl.innerHTML = `<em style="color:#ef4444;font-size:.85rem">Failed to load</em>`;
+    }
+  }
+  function onSrcTypeChange() {
+    const t = document.getElementById("sp-src-type").value;
+    const isFile = ["pdf","csv","text","markdown","json"].includes(t);
+    document.getElementById("sp-file-row").style.display = isFile ? "" : "none";
+    document.getElementById("sp-url-row").style.display = isFile ? "none" : "";
+  }
+  async function addSource() {
+    const statusEl = document.getElementById("sp-add-status");
+    statusEl.className = ""; statusEl.textContent = "Adding…";
+    const srcType = document.getElementById("sp-src-type").value;
+    const desc = document.getElementById("sp-src-desc").value.trim();
+    const isFile = ["pdf","csv","text","markdown","json"].includes(srcType);
+    const form = new FormData();
+    form.append("source_type", srcType);
+    form.append("description", desc);
+    if (isFile) {
+      const file = document.getElementById("sp-file").files[0];
+      if (!file) { statusEl.className = "sp-status err"; statusEl.textContent = "Select a file first"; return; }
+      form.append("file", file);
+    } else {
+      const url = document.getElementById("sp-url").value.trim();
+      if (!url) { statusEl.className = "sp-status err"; statusEl.textContent = "Enter a URL"; return; }
+      form.append("path_or_url", url);
+    }
+    try {
+      const r = await fetch("/api/manage/add-source", {method: "POST", body: form});
+      if (!r.ok) throw new Error((await r.json()).detail || "Failed");
+      statusEl.className = "sp-status ok"; statusEl.textContent = "✓ Added — click Re-index to embed it";
+      await loadSources();
+    } catch(e) {
+      statusEl.className = "sp-status err"; statusEl.textContent = "Error: " + e.message;
+    }
+  }
+  async function removeSource(index) {
+    const statusEl = document.getElementById("sp-add-status");
+    try {
+      const r = await fetch(`/api/manage/sources/${index}`, {method: "DELETE"});
+      if (!r.ok) throw new Error((await r.json()).detail || "Failed");
+      statusEl.className = "sp-status ok"; statusEl.textContent = "✓ Removed — click Re-index to update the index";
+      await loadSources();
+    } catch(e) {
+      statusEl.className = "sp-status err"; statusEl.textContent = "Error: " + e.message;
+    }
+  }
+  async function reindex() {
+    const statusEl = document.getElementById("sp-reindex-status");
+    statusEl.className = ""; statusEl.textContent = "Indexing… this may take a minute";
+    try {
+      const r = await fetch("/api/manage/reindex", {method: "POST"});
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || "Failed");
+      statusEl.className = "sp-status ok"; statusEl.textContent = "✓ Re-indexed — RAG is now up to date";
+    } catch(e) {
+      statusEl.className = "sp-status err"; statusEl.textContent = "Error: " + e.message;
+    }
+  }
+[% endif %]
+</script>
+</body>
+</html>

@@ -1,0 +1,111 @@
+"""[[ chatbot_display_name ]] — data-source management router (RAG only)."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
+
+router = APIRouter()
+
+_CONFIG_FILE = Path(__file__).parent.parent.parent / "chatbot_config.json"
+_DATA_DIR = Path(__file__).parent.parent.parent / "data"
+_INGEST_SCRIPT = Path(__file__).parent.parent.parent / "ingest" / "ingest.py"
+
+
+def _read_config() -> dict:
+    if _CONFIG_FILE.exists():
+        return json.loads(_CONFIG_FILE.read_text(encoding="utf-8"))
+    return {}
+
+
+def _write_config(cfg: dict) -> None:
+    _CONFIG_FILE.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+# ── List current data sources ─────────────────────────────────────────────────
+
+@router.get("/manage/sources")
+async def list_sources():
+    """Return the data sources stored in chatbot_config.json."""
+    return _read_config().get("data_sources", [])
+
+
+# ── Add a new data source ─────────────────────────────────────────────────────
+
+@router.post("/manage/add-source")
+async def add_source(
+    source_type: str = Form(...),
+    description: str = Form(default=""),
+    path_or_url: str = Form(default=""),
+    file: UploadFile = File(default=None),
+):
+    """Add a new data source. Accepts either an uploaded file or a path/URL."""
+    if file and file.filename:
+        _DATA_DIR.mkdir(parents=True, exist_ok=True)
+        dest = _DATA_DIR / file.filename
+        dest.write_bytes(await file.read())
+        src_path = f"./data/{file.filename}"
+        display = file.filename
+    elif path_or_url.strip():
+        src_path = path_or_url.strip()
+        display = src_path
+    else:
+        raise HTTPException(status_code=400, detail="Provide either a file or a path/URL")
+
+    new_source = {
+        "source_type": source_type,
+        "path_or_url": src_path,
+        "description": description.strip() or None,
+        "source_filename": None,
+        "api_headers": None,
+        "api_payload": None,
+    }
+
+    cfg = _read_config()
+    cfg.setdefault("data_sources", []).append(new_source)
+    _write_config(cfg)
+
+    return {"status": "added", "source": display}
+
+
+# ── Remove a data source ──────────────────────────────────────────────────────
+
+@router.delete("/manage/sources/{index}")
+async def remove_source(index: int):
+    """Remove a data source by its index in the list."""
+    cfg = _read_config()
+    sources = cfg.get("data_sources", [])
+    if index < 0 or index >= len(sources):
+        raise HTTPException(status_code=404, detail="Source index out of range")
+    removed = sources.pop(index)
+    cfg["data_sources"] = sources
+    _write_config(cfg)
+    return {"status": "removed", "source": removed}
+
+
+# ── Re-index all sources ──────────────────────────────────────────────────────
+
+@router.post("/manage/reindex")
+async def reindex(request: Request):
+    """Re-run the ingest script to rebuild the ChromaDB index, then reload RAG."""
+    if not _INGEST_SCRIPT.exists():
+        raise HTTPException(status_code=404, detail="Ingest script not found")
+
+    result = subprocess.run(
+        [sys.executable, str(_INGEST_SCRIPT.resolve())],
+        cwd=str(_INGEST_SCRIPT.parent.parent.resolve()),
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise HTTPException(status_code=500, detail=result.stderr or "Ingest failed")
+
+    # Reload the RAG service so the server picks up newly indexed documents
+    rag = getattr(request.app.state, "rag", None)
+    if rag is not None:
+        rag.initialize()
+
+    return {"status": "reindexed", "output": result.stdout}

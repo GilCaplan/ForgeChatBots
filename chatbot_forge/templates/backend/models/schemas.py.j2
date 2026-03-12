@@ -1,0 +1,20 @@
+from pydantic import BaseModel
+from typing import Optional
+
+
+class ChatRequest(BaseModel):
+    message: str
+    chat_id: Optional[str] = None
+[% if auth_mode in ("name_only", "name_password") %]
+    user_id: Optional[str] = None   # username / display name
+[% endif %]
+
+
+class ChatResponse(BaseModel):
+    chat_id: str
+    response: str
+
+
+class HistoryItem(BaseModel):
+    role: str
+    content: str

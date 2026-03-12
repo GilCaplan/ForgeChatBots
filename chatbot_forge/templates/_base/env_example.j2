@@ -1,0 +1,19 @@
+# [[ chatbot_display_name ]] — Environment Variables
+# Copy this file to .env and fill in your values.
+[% if api_key_env_var %]
+# ── LLM API Key ──────────────────────────────────────────────────────────────
+[[ api_key_env_var ]]=your_api_key_here
+[% else %]
+# Ollama runs locally — no API key required.
+# Make sure Ollama is running: https://ollama.com
+[% endif %]
+[% if enable_rag %]
+
+# ── Vector Store ─────────────────────────────────────────────────────────────
+CHROMA_PERSIST_DIR=[[ chroma_persist_dir ]]
+CHROMA_COLLECTION=[[ chroma_collection_name ]]
+[% endif %]
+
+# ── Server ───────────────────────────────────────────────────────────────────
+HOST=[[ host ]]
+PORT=[[ port ]]

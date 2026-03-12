@@ -1,0 +1,106 @@
+"""[[ chatbot_display_name ]] — data ingestion script.
+
+Run from the project root:
+    python ingest/ingest.py
+"""
+import sys
+from pathlib import Path
+
+# Allow imports from the project root
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from sentence_transformers import SentenceTransformer
+from ingest.chunker import chunk_text
+from app.core.database import get_collection
+
+[% if has_pdf %]
+from ingest.loaders.pdf_loader import load_pdf
+[% endif %]
+[% if has_csv %]
+from ingest.loaders.csv_loader import load_csv
+[% endif %]
+[% if has_text or has_markdown %]
+from ingest.loaders.text_loader import load_text
+[% endif %]
+[% if has_json %]
+from ingest.loaders.json_loader import load_json
+[% endif %]
+[% if has_url %]
+from ingest.loaders.url_loader import load_url
+[% endif %]
+[% if has_api_source %]
+from ingest.loaders.api_loader import load_api
+[% endif %]
+
+EMBED_MODEL = "all-MiniLM-L6-v2"
+
+DATA_SOURCES = [
+[% for ds in data_sources %]
+    {"type": "[[ ds.source_type ]]", "path_or_url": "[[ ds.path_or_url ]]", "description": "[[ ds.description or '' ]]"},
+[% endfor %]
+]
+
+
+def ingest_all() -> None:
+    print(f"Loading embedding model: {EMBED_MODEL}")
+    encoder = SentenceTransformer(EMBED_MODEL)
+    collection = get_collection()
+
+    all_texts: list[str] = []
+    all_metas: list[dict] = []
+
+    for source in DATA_SOURCES:
+        src_type = source["type"]
+        src_path = source["path_or_url"]
+        print(f"  Loading [{src_type}] {src_path} ...")
+
+        try:
+            if src_type == "pdf":
+                texts = load_pdf(src_path)
+            elif src_type == "csv":
+                texts = load_csv(src_path)
+            elif src_type in ("text", "markdown"):
+                texts = load_text(src_path)
+            elif src_type == "json":
+                texts = load_json(src_path)
+            elif src_type == "url":
+                texts = load_url(src_path)
+            elif src_type == "api":
+                texts = load_api(src_path)
+            else:
+                print(f"    Unknown type: {src_type}, skipping.")
+                continue
+        except Exception as exc:
+            print(f"    ERROR loading {src_path}: {exc}")
+            continue
+
+        for raw in texts:
+            for chunk in chunk_text(raw):
+                all_texts.append(chunk)
+                all_metas.append({"source": src_path, "type": src_type})
+
+    if not all_texts:
+        print("No text extracted. Check your data sources.")
+        return
+
+    print(f"Encoding {len(all_texts)} chunks...")
+    embeddings = encoder.encode(all_texts, show_progress_bar=True).tolist()
+
+    batch_size = 500
+    for i in range(0, len(all_texts), batch_size):
+        batch_texts = all_texts[i : i + batch_size]
+        batch_metas = all_metas[i : i + batch_size]
+        batch_embeds = embeddings[i : i + batch_size]
+        batch_ids = [f"doc_{i+j}" for j in range(len(batch_texts))]
+        collection.upsert(
+            ids=batch_ids,
+            documents=batch_texts,
+            embeddings=batch_embeds,
+            metadatas=batch_metas,
+        )
+
+    print(f"Done. {collection.count()} chunks in collection '[[ chroma_collection_name ]]'.")
+
+
+if __name__ == "__main__":
+    ingest_all()

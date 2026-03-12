@@ -1,0 +1,55 @@
+"""[[ chatbot_display_name ]] — runtime settings service.
+
+Manages settings that can be changed without re-generating the project.
+Stored in settings.json at the project root.
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from threading import Lock
+
+_SETTINGS_FILE = Path(__file__).parent.parent.parent / "settings.json"
+_lock = Lock()
+
+_DEFAULTS: dict = {
+    "welcome_message": """[[ welcome_message ]]""",
+    "starter_prompts": [
+[% for sp in starter_prompts %]
+        "[[ sp ]]"[% if not loop.last %],[% endif %]
+[% endfor %]
+    ],
+    "display_name": """[[ chatbot_display_name ]]""",
+}
+
+
+def _load() -> dict:
+    if _SETTINGS_FILE.exists():
+        try:
+            return json.loads(_SETTINGS_FILE.read_text())
+        except Exception:
+            pass
+    return dict(_DEFAULTS)
+
+
+def _save(data: dict) -> None:
+    _SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+def get_settings() -> dict:
+    with _lock:
+        return _load()
+
+
+def update_settings(patch: dict) -> dict:
+    with _lock:
+        current = _load()
+        current.update({k: v for k, v in patch.items() if k in _DEFAULTS})
+        _save(current)
+        return current
+
+
+def reset_settings() -> dict:
+    with _lock:
+        _save(dict(_DEFAULTS))
+        return dict(_DEFAULTS)

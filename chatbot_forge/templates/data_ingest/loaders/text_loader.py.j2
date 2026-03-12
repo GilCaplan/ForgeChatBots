@@ -1,0 +1,6 @@
+"""Plain-text file loader."""
+
+
+def load_text(path: str) -> list[str]:
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        return [f.read()]

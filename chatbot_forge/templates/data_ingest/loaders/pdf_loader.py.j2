@@ -1,0 +1,7 @@
+"""PDF text loader using PyMuPDF."""
+import fitz  # PyMuPDF
+
+
+def load_pdf(path: str) -> list[str]:
+    doc = fitz.open(path)
+    return [page.get_text() for page in doc if page.get_text().strip()]
